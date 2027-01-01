@@ -1,0 +1,59 @@
+name: Build Overdrive
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Rename to Overdrive
+        run: |
+          set -euo pipefail
+          gradle=androidApp/build.gradle.kts
+          strings=shared/src/commonMain/composeResources/values/strings.xml
+          sed -i 's/applicationId = "com.metrolist.music"/applicationId = "app.overdrive.music"/' "$gradle"
+          # Turn off the updater so it never offers Metrolist's own APK
+          sed -i 's/"UPDATER_ENABLED", "true"/"UPDATER_ENABLED", "false"/' "$gradle"
+          sed -i -E 's#(name="app_name(_debug)?" translatable="false">)[^<]*<#\1Overdrive<#' "$strings"
+          # Stop here if any rename did not apply
+          grep -q 'applicationId = "app.overdrive.music"' "$gradle"
+          grep -q '"UPDATER_ENABLED", "false"' "$gradle"
+          test "$(grep -c '>Overdrive<' "$strings")" -eq 2
+
+      - name: Set up Java and Gradle
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: overdrive
+          persist-configuration-cache: 'false'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          accept-android-sdk-licenses: false
+          packages: ''
+
+      - name: Install Android SDK packages
+        run: android --sdk="$ANDROID_HOME" --no-metrics sdk install platform-tools < <(yes)
+
+      - name: Build the APK
+        run: |
+          ./gradlew :androidApp:assembleStandardDebug --no-daemon \
+            "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+      - name: Save the APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Overdrive-apk
+          path: androidApp/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: error
