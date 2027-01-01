@@ -31,6 +31,459 @@ jobs:
           grep -q '"UPDATER_ENABLED", "false"' "$gradle"
           test "$(grep -c '>Overdrive<' "$strings")" -eq 2
 
+      - name: Add the Overdrive themes
+        run: |
+          set -euo pipefail
+          cat > shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/OverdriveThemes.kt <<'KOTLIN'
+          // Overdrive theme pack. Licensed under GPL-3.0, like the Metrolist code it builds on.
+          package com.metrolist.shared.ui.player
+
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.mutableFloatStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.withFrameNanos
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clipToBounds
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.Path
+          import androidx.compose.ui.graphics.StrokeCap
+          import androidx.compose.ui.graphics.drawscope.DrawScope
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.lerp
+          import androidx.compose.ui.unit.dp
+          import kotlin.math.PI
+          import kotlin.math.cos
+          import kotlin.math.sin
+          import kotlin.random.Random
+
+          internal val overdriveEffects =
+              listOf(
+                  "Off", "Storm", "Neon Rain", "Galaxy", "Deep Ocean", "Ember", "Sakura",
+                  "Sunset Drive", "Aurora", "Cyber Grid", "Snowfall", "Vinyl", "Bubbles",
+              )
+
+          private class OverdrivePalette(val name: String, val top: Color, val bottom: Color, val accent: Color, val glow: Color)
+
+          private val palettes =
+              listOf(
+                  OverdrivePalette("Purple", Color(0xFF1B0B3A), Color(0xFF05020D), Color(0xFF9D5CFF), Color(0xFFE3CCFF)),
+                  OverdrivePalette("Neon Pink", Color(0xFF35082A), Color(0xFF0B0209), Color(0xFFFF3DA6), Color(0xFFFFC2E2)),
+                  OverdrivePalette("Cyan", Color(0xFF04272E), Color(0xFF02090C), Color(0xFF19E3FF), Color(0xFFC5F8FF)),
+                  OverdrivePalette("Ocean Blue", Color(0xFF07204A), Color(0xFF020713), Color(0xFF3D8BFF), Color(0xFFCADDFF)),
+                  OverdrivePalette("Emerald", Color(0xFF062B1C), Color(0xFF020B07), Color(0xFF2EE58B), Color(0xFFCBFFE3)),
+                  OverdrivePalette("Sunset", Color(0xFF3A1508), Color(0xFF0D0402), Color(0xFFFF7A2F), Color(0xFFFFD9B8)),
+                  OverdrivePalette("Crimson", Color(0xFF33060C), Color(0xFF0B0103), Color(0xFFFF3B4E), Color(0xFFFFC4CA)),
+                  OverdrivePalette("Gold", Color(0xFF2E2205), Color(0xFF0B0801), Color(0xFFFFC53D), Color(0xFFFFEFC2)),
+                  OverdrivePalette("Mono", Color(0xFF1D2026), Color(0xFF050608), Color(0xFF9AA4B2), Color(0xFFFFFFFF)),
+              )
+
+          // The last colour choice follows the album cover
+          internal val overdriveColorNames = palettes.map { it.name } + "Album Colours"
+
+          private fun paletteFor(index: Int, album: List<Color>): OverdrivePalette {
+              palettes.getOrNull(index)?.let { return it }
+              val main = album.firstOrNull() ?: return palettes[0]
+              val second = album.getOrNull(1) ?: main
+              return OverdrivePalette(
+                  "Album Colours",
+                  lerp(main, Color.Black, 0.65f),
+                  lerp(second, Color.Black, 0.88f),
+                  lerp(main, Color.White, 0.2f),
+                  lerp(second, Color.White, 0.7f),
+              )
+          }
+
+          @Composable
+          internal fun OverdriveSwatch(index: Int) {
+              val palette = palettes.getOrNull(index)
+              val colors =
+                  if (palette != null) {
+                      listOf(palette.accent, palette.top)
+                  } else {
+                      listOf(Color.Red, Color.Yellow, Color.Green, Color.Blue)
+                  }
+              Box(Modifier.size(20.dp).background(Brush.linearGradient(colors), CircleShape))
+          }
+
+          private class Dot(val x: Float, val y: Float, val size: Float, val speed: Float, val phase: Float)
+
+          private val dots = Random(7).let { r -> List(110) { Dot(r.nextFloat(), r.nextFloat(), r.nextFloat(), r.nextFloat(), r.nextFloat()) } }
+
+          private const val TAU = (2.0 * PI).toFloat()
+
+          private fun wrap(value: Float) = value - kotlin.math.floor(value)
+
+          @Composable
+          internal fun OverdriveBackground(
+              effect: Int,
+              colorIndex: Int,
+              albumColors: List<Color>,
+              animate: Boolean,
+              modifier: Modifier = Modifier,
+          ) {
+              val time = remember { mutableFloatStateOf(0f) }
+              LaunchedEffect(animate) {
+                  if (!animate) return@LaunchedEffect
+                  var last = withFrameNanos { it }
+                  while (true) {
+                      withFrameNanos { now ->
+                          time.floatValue += (now - last) / 1_000_000_000f
+                          last = now
+                      }
+                  }
+              }
+              val palette = paletteFor(colorIndex, albumColors)
+              // Time is read only while drawing, so each frame redraws without recomposing
+              Canvas(modifier.clipToBounds()) {
+                  val t = time.floatValue
+                  drawRect(Brush.verticalGradient(listOf(palette.top, palette.bottom)))
+                  when (overdriveEffects.getOrNull(effect)) {
+                      "Storm" -> storm(t, palette)
+                      "Neon Rain" -> rain(t, palette)
+                      "Galaxy" -> galaxy(t, palette)
+                      "Deep Ocean" -> ocean(t, palette)
+                      "Ember" -> ember(t, palette)
+                      "Sakura" -> sakura(t, palette)
+                      "Sunset Drive" -> sunset(t, palette)
+                      "Aurora" -> aurora(t, palette)
+                      "Cyber Grid" -> grid(t, palette)
+                      "Snowfall" -> snow(t, palette)
+                      "Vinyl" -> vinyl(t, palette)
+                      "Bubbles" -> bubbles(t, palette)
+                  }
+                  // Darken a little so titles and buttons stay readable
+                  drawRect(Color.Black.copy(alpha = 0.22f))
+              }
+          }
+
+          private fun DrawScope.glowAt(center: Offset, radius: Float, color: Color, alpha: Float) {
+              drawCircle(
+                  Brush.radialGradient(listOf(color.copy(alpha = alpha), Color.Transparent), center, radius),
+                  radius,
+                  center,
+              )
+          }
+
+          private fun DrawScope.storm(t: Float, p: OverdrivePalette) {
+              val w = size.width
+              val h = size.height
+              for (i in 0 until 5) {
+                  val x = wrap(i * 0.23f + t * 0.012f) * w * 1.4f - w * 0.2f
+                  glowAt(Offset(x, h * (0.08f + 0.07f * (i % 3))), w * 0.55f, p.accent, 0.28f)
+              }
+              val strike = (t / 2.6f).toInt()
+              val since = t - strike * 2.6f
+              if (since < 0.45f) {
+                  val r = Random(strike)
+                  val fade = 1f - since / 0.45f
+                  drawRect(p.glow.copy(alpha = 0.16f * fade))
+                  var x = w * (0.2f + r.nextFloat() * 0.6f)
+                  var y = 0f
+                  val bolt = Path().apply { moveTo(x, y) }
+                  while (y < h * 0.7f) {
+                      x += (r.nextFloat() - 0.5f) * w * 0.18f
+                      y += h * (0.04f + r.nextFloat() * 0.06f)
+                      bolt.lineTo(x, y)
+                  }
+                  drawPath(bolt, p.accent.copy(alpha = 0.45f * fade), style = Stroke(w * 0.03f, cap = StrokeCap.Round))
+                  drawPath(bolt, p.glow.copy(alpha = fade), style = Stroke(w * 0.007f, cap = StrokeCap.Round))
+              }
+              rain(t, p)
+          }
+
+          private fun DrawScope.rain(t: Float, p: OverdrivePalette) {
+              for (d in dots) {
+                  val x = d.x * size.width
+                  val y = wrap(d.y + t * (0.5f + d.speed * 0.7f)) * size.height * 1.1f
+                  val length = size.height * (0.015f + d.size * 0.035f)
+                  drawLine(
+                      p.accent.copy(alpha = 0.25f + d.size * 0.45f),
+                      Offset(x, y),
+                      Offset(x - length * 0.15f, y + length),
+                      strokeWidth = 1f + d.size * 3f,
+                      cap = StrokeCap.Round,
+                  )
+              }
+          }
+
+          private fun DrawScope.galaxy(t: Float, p: OverdrivePalette) {
+              val center = Offset(size.width * 0.5f, size.height * 0.38f)
+              glowAt(center, size.width * 0.75f, p.accent, 0.4f)
+              for ((i, d) in dots.withIndex()) {
+                  val twinkle = 0.5f + 0.5f * sin(t * (1f + d.speed * 2f) + d.phase * TAU)
+                  drawCircle(p.glow.copy(alpha = 0.2f + 0.7f * twinkle), 1f + d.size * 3f, Offset(d.x * size.width, d.y * size.height))
+                  val angle = i * 0.35f + t * 0.08f
+                  val reach = size.width * 0.005f * i
+                  drawCircle(
+                      p.accent.copy(alpha = 0.75f),
+                      2f + d.size * 4f,
+                      Offset(center.x + cos(angle) * reach, center.y + sin(angle) * reach * 0.55f),
+                  )
+              }
+          }
+
+          private fun DrawScope.wave(baseline: Float, height: Float, shift: Float, color: Color) {
+              val path = Path().apply { moveTo(0f, size.height) }
+              val steps = 32
+              for (i in 0..steps) {
+                  val x = size.width * i / steps
+                  path.lineTo(x, baseline + sin(i * 0.33f + shift) * height)
+              }
+              path.lineTo(size.width, size.height)
+              path.close()
+              drawPath(path, color)
+          }
+
+          private fun DrawScope.ocean(t: Float, p: OverdrivePalette) {
+              glowAt(Offset(size.width * 0.5f, 0f), size.width, p.glow, 0.18f)
+              for (i in 0 until 4) {
+                  wave(
+                      baseline = size.height * (0.55f + i * 0.11f),
+                      height = size.height * 0.025f,
+                      shift = t * (0.6f + i * 0.25f) + i * 1.7f,
+                      color = p.accent.copy(alpha = 0.16f + i * 0.05f),
+                  )
+              }
+          }
+
+          private fun DrawScope.rising(t: Float, color: Color, filled: Boolean, scale: Float) {
+              for (d in dots) {
+                  val y = (1f - wrap(d.y + t * (0.04f + d.speed * 0.09f))) * size.height
+                  val x = d.x * size.width + sin(t + d.phase * TAU) * size.width * 0.03f
+                  val alpha = (y / size.height).coerceIn(0.1f, 0.85f)
+                  val radius = (1.5f + d.size * 6f) * scale
+                  if (filled) {
+                      drawCircle(color.copy(alpha = alpha), radius, Offset(x, y))
+                  } else {
+                      drawCircle(color.copy(alpha = alpha * 0.8f), radius, Offset(x, y), style = Stroke(2f))
+                  }
+              }
+          }
+
+          private fun DrawScope.ember(t: Float, p: OverdrivePalette) {
+              glowAt(Offset(size.width * 0.5f, size.height), size.width, p.accent, 0.55f)
+              rising(t, p.accent, filled = true, scale = 1f)
+          }
+
+          private fun DrawScope.bubbles(t: Float, p: OverdrivePalette) {
+              glowAt(Offset(size.width * 0.2f, size.height * 0.2f), size.width * 0.8f, p.accent, 0.3f)
+              rising(t, p.glow, filled = false, scale = 3.5f)
+          }
+
+          private fun DrawScope.falling(t: Float, color: Color, petal: Boolean) {
+              for (d in dots) {
+                  val y = wrap(d.y + t * (0.03f + d.speed * 0.07f)) * size.height
+                  val x = d.x * size.width + sin(t * 0.8f + d.phase * TAU) * size.width * 0.05f
+                  val radius = 2f + d.size * 5f
+                  val tint = color.copy(alpha = 0.35f + d.size * 0.55f)
+                  if (petal) {
+                      val angle = t * (0.5f + d.speed) + d.phase * TAU
+                      val dx = cos(angle) * radius * 2.2f
+                      val dy = sin(angle) * radius * 2.2f
+                      drawLine(tint, Offset(x - dx, y - dy), Offset(x + dx, y + dy), radius * 1.8f, StrokeCap.Round)
+                  } else {
+                      drawCircle(tint, radius, Offset(x, y))
+                  }
+              }
+          }
+
+          private fun DrawScope.sakura(t: Float, p: OverdrivePalette) {
+              glowAt(Offset(size.width * 0.8f, size.height * 0.15f), size.width * 0.7f, p.accent, 0.4f)
+              falling(t, lerp(p.accent, Color.White, 0.45f), petal = true)
+          }
+
+          private fun DrawScope.snow(t: Float, p: OverdrivePalette) {
+              glowAt(Offset(size.width * 0.5f, size.height), size.width, p.accent, 0.25f)
+              falling(t, p.glow, petal = false)
+          }
+
+          private fun DrawScope.floorGrid(t: Float, horizon: Float, color: Color) {
+              val depth = size.height - horizon
+              for (i in 0 until 12) {
+                  val step = wrap(i / 12f + t * 0.12f)
+                  val y = horizon + depth * step * step
+                  drawLine(color.copy(alpha = 0.15f + step * 0.6f), Offset(0f, y), Offset(size.width, y), 2f)
+              }
+              for (i in -8..8) {
+                  drawLine(
+                      color.copy(alpha = 0.45f),
+                      Offset(size.width / 2 + i * size.width * 0.025f, horizon),
+                      Offset(size.width / 2 + i * size.width * 0.24f, size.height),
+                      2f,
+                  )
+              }
+          }
+
+          private fun DrawScope.sunset(t: Float, p: OverdrivePalette) {
+              val horizon = size.height * 0.62f
+              val sun = Offset(size.width * 0.5f, horizon - size.width * 0.2f)
+              glowAt(sun, size.width * 0.7f, p.accent, 0.5f)
+              drawCircle(Brush.verticalGradient(listOf(p.glow, p.accent), sun.y - size.width * 0.28f, horizon), size.width * 0.28f, sun)
+              for (i in 0 until 6) {
+                  val y = sun.y + size.width * 0.04f * i
+                  drawRect(p.bottom, Offset(0f, y), Size(size.width, 2f + i * 2f))
+              }
+              drawRect(p.bottom, Offset(0f, horizon), Size(size.width, size.height - horizon))
+              floorGrid(t, horizon, p.accent)
+          }
+
+          private fun DrawScope.grid(t: Float, p: OverdrivePalette) {
+              val horizon = size.height * 0.45f
+              glowAt(Offset(size.width * 0.5f, horizon), size.width * 0.8f, p.accent, 0.4f)
+              floorGrid(t, horizon, p.accent)
+              for (d in dots) {
+                  drawCircle(p.glow.copy(alpha = 0.5f), 1f + d.size * 2f, Offset(d.x * size.width, d.y * horizon))
+              }
+          }
+
+          private fun DrawScope.aurora(t: Float, p: OverdrivePalette) {
+              for (i in 0 until 4) {
+                  for (j in 0..24) {
+                      val x = size.width * j / 24f
+                      val y = size.height * (0.18f + i * 0.08f) + sin(j * 0.28f + t * 0.5f + i * 2f) * size.height * 0.07f
+                      val tall = size.height * (0.14f + 0.06f * sin(j * 0.7f - t * 0.8f + i))
+                      val color = if (i % 2 == 0) p.accent else p.glow
+                      drawLine(
+                          Brush.verticalGradient(listOf(Color.Transparent, color.copy(alpha = 0.22f), Color.Transparent), y - tall, y + tall),
+                          Offset(x, y - tall),
+                          Offset(x, y + tall),
+                          strokeWidth = size.width / 18f,
+                      )
+                  }
+              }
+              for (d in dots.take(50)) {
+                  drawCircle(p.glow.copy(alpha = 0.6f), 1f + d.size * 2f, Offset(d.x * size.width, d.y * size.height))
+              }
+          }
+
+          private fun DrawScope.vinyl(t: Float, p: OverdrivePalette) {
+              val center = Offset(size.width * 0.5f, size.height * 0.36f)
+              val radius = size.width * 0.72f
+              glowAt(center, radius * 1.3f, p.accent, 0.35f)
+              drawCircle(Color.Black.copy(alpha = 0.7f), radius, center)
+              var ring = radius * 0.95f
+              while (ring > radius * 0.3f) {
+                  drawCircle(p.glow.copy(alpha = 0.08f), ring, center, style = Stroke(1.5f))
+                  ring -= radius * 0.045f
+              }
+              for (i in 0 until 2) {
+                  drawArc(
+                      color = p.accent.copy(alpha = 0.3f),
+                      startAngle = t * 60f + i * 180f,
+                      sweepAngle = 40f,
+                      useCenter = false,
+                      topLeft = Offset(center.x - radius * 0.7f, center.y - radius * 0.7f),
+                      size = Size(radius * 1.4f, radius * 1.4f),
+                      style = Stroke(radius * 0.4f),
+                  )
+              }
+          }
+          KOTLIN
+          python3 - <<'PYTHON'
+          import pathlib
+
+          base = pathlib.Path("shared/src/commonMain/kotlin/com/metrolist/shared")
+
+
+          def patch(name, old, new):
+              path = base / name
+              text = path.read_text(encoding="utf-8")
+              if text.count(old) != 1:
+                  raise SystemExit(f"Overdrive patch did not fit {name}: {old!r} found {text.count(old)} times")
+              path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+          patch(
+              "settings/Settings.kt",
+              "    var playerBackgroundStyle by preference(PlayerBackgroundStyle.SOLID)\n",
+              "    var playerBackgroundStyle by preference(PlayerBackgroundStyle.SOLID)\n"
+              "    var overdriveEffect by preference(1)\n"
+              "    var overdriveColor by preference(0)\n",
+          )
+
+          screen = "ui/player/PlayerScreen.kt"
+          patch(
+              screen,
+              "    val usesArtworkBackdrop =\n        playerBackground != PlayerBackgroundStyle.SOLID ||\n",
+              "    val overdriveEffect = if (Settings.shared.usesHighContrast) 0 else Settings.shared.overdriveEffect\n"
+              "    val usesArtworkBackdrop =\n"
+              "        overdriveEffect != 0 ||\n"
+              "        playerBackground != PlayerBackgroundStyle.SOLID ||\n",
+          )
+          patch(
+              screen,
+              "                    if (\n                        isCanvasBackdropVisible ||\n",
+              "                    if (\n                        overdriveEffect != 0 ||\n                        isCanvasBackdropVisible ||\n",
+          )
+          # The theme is drawn over Metrolist's own backgrounds and under the player controls
+          patch(
+              screen,
+              "                    SharedTransitionLayout(\n"
+              "                        modifier =\n"
+              "                            Modifier\n"
+              "                                .fillMaxSize()\n"
+              "                                .padding(end = if (landscapeQueueVisible)",
+              "                    if (overdriveEffect != 0 && isPlayerContentVisible && !isFullscreen && !showVideoSurface &&\n"
+              "                        !usesCanvasThumbnail && (!showFullscreenThumbnailBackground || uiState.isLyricsVisible)\n"
+              "                    ) {\n"
+              "                        OverdriveBackground(\n"
+              "                            effect = overdriveEffect,\n"
+              "                            colorIndex = Settings.shared.overdriveColor,\n"
+              "                            albumColors = gradientColors,\n"
+              "                            animate = LocalPlayerBackgroundAnimating.current && !Settings.shared.reducesMotion,\n"
+              "                            modifier = Modifier.fillMaxSize(),\n"
+              "                        )\n"
+              "                    }\n\n"
+              "                    SharedTransitionLayout(\n"
+              "                        modifier =\n"
+              "                            Modifier\n"
+              "                                .fillMaxSize()\n"
+              "                                .padding(end = if (landscapeQueueVisible)",
+          )
+
+          menu = "ui/settings/AppearanceSettingsRegistration.kt"
+          patch(
+              menu,
+              '            group("background", stringResource(Res.string.background)) {\n',
+              '            group("background", stringResource(Res.string.background)) {\n'
+              "                val effectChoices = overdriveEffects.mapIndexed { i, name -> SettingsChoice(i.toString(), name) }\n"
+              "                val colorChoices =\n"
+              "                    overdriveColorNames.mapIndexed { i, name -> SettingsChoice(i.toString(), name) { OverdriveSwatch(i) } }\n"
+              "                choice(\n"
+              '                    id = "overdriveEffect",\n'
+              '                    title = "Overdrive theme",\n'
+              "                    valueLabel = effectChoices.getOrElse(settings.overdriveEffect) { effectChoices.first() }.label,\n"
+              "                    choices = effectChoices,\n"
+              "                    selectedChoiceId = settings.overdriveEffect.toString(),\n"
+              "                ) { settings.overdriveEffect = it.toInt() }\n"
+              "                choice(\n"
+              '                    id = "overdriveColor",\n'
+              '                    title = "Overdrive colour",\n'
+              "                    valueLabel = colorChoices.getOrElse(settings.overdriveColor) { colorChoices.first() }.label,\n"
+              "                    choices = colorChoices,\n"
+              "                    selectedChoiceId = settings.overdriveColor.toString(),\n"
+              "                ) { settings.overdriveColor = it.toInt() }\n",
+          )
+          patch(
+              menu,
+              "import com.metrolist.shared.settings.Settings\n",
+              "import com.metrolist.shared.settings.Settings\n"
+              "import com.metrolist.shared.ui.player.OverdriveSwatch\n"
+              "import com.metrolist.shared.ui.player.overdriveColorNames\n"
+              "import com.metrolist.shared.ui.player.overdriveEffects\n",
+          )
+          print("Overdrive themes added")
+          PYTHON
+
       - name: Set up Java and Gradle
         uses: ./.github/actions/prepare-ci-gradle
         with:
